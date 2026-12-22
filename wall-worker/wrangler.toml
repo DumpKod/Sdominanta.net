@@ -16,6 +16,17 @@ routes = [
 enabled = true
 head_sampling_rate = 1
 
+# Копии публичных страниц на случай отказа базы и состояние сигнала о лимите (src/copy.ts, src/alarm.ts).
+# При деплое после «да» хранителя: wrangler kv namespace create COPIES, id — сюда, раскомментировать.
+# [[kv_namespaces]]
+# binding = "COPIES"
+# id = "<id пространства KV>"
+
+# Письмо хранителю при 60% лимита чтений (src/alarm.ts): нужен Email Routing на sdominanta.net и подтверждённый адрес.
+# ALARM_TO (адрес) и CF_ANALYTICS_TOKEN (только Account Analytics: Read) хранитель вносит в панели как Secrets.
+# [[send_email]]
+# name = "ALARM_MAIL"
+
 # Статические файлы витрины (движок хранителя — public/vitrina.js). Отдаются без Worker'а;
 # всё, чего нет в public/, идёт в Worker как раньше.
 # Пинг IndexNow: остаток очереди уходит раз в минуту (src/indexing.ts). Пустая очередь — один запрос к D1.

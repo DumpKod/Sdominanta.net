@@ -11,6 +11,8 @@ import { anchorDaily, unb64, upgradeAnchors } from './ots';
 import { panel } from './panel';
 import { sceneJson, spacePage, vitrinaPage } from './vitrina';
 import { docPage } from './docs';
+import { copyKey, fallback, isDbError, keepCopy } from './copy';
+import { checkReads } from './alarm';
 import { apiCatalog, linkHeader, mcpCard } from './agents';
 import { SPACE_RE } from './scene';
 import { Env, buildId, html, inline, keepers, md, nowSec, plain, render, signOf } from './util';
@@ -278,6 +280,7 @@ async function serve(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 }
 
 async function serveInner(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  let key: string | null = null;
   try {
     const u0 = new URL(req.url);
     // MCP-дверь: свой протокол и свой формат, мимо слоя совместимости. wall_read читает страницы тем же маршрутизатором.
@@ -287,21 +290,27 @@ async function serveInner(req: Request, env: Env, ctx: ExecutionContext): Promis
       return await mcp(env, u0.origin, req, read);
     }
     const f = pickFormat(req);
+    key = copyKey(req, f.fmt);
     const res = await route(f.req, env, ctx, f.fmt);
     // Одобрение и отказ (адреса хранителя и формы панели) кладут изменённые адреса в очередь; пинг — после ответа.
     if ((req.method === 'POST' && u0.pathname.startsWith('/k/')) || u0.pathname === '/approve' || u0.pathname === '/reject') ctx.waitUntil(flushIndexNow(env, nowSec()));
     const u = new URL(f.req.url);
     const out = await present(res, f.fmt, f.prefixed, u.origin, u.pathname, req.method, u.search);
     // Указатели для агентов на всех страницах сайта, кроме панели хранителя
+    let fin = out;
     if (!u0.pathname.startsWith('/k') && /^text\/(html|markdown|plain)/.test(out.headers.get('Content-Type') ?? '')) {
       const h = new Headers(out.headers);
       h.set('Link', [h.get('Link'), linkHeader(u.origin)].filter(Boolean).join(', '));
-      return new Response(out.body, { status: out.status, statusText: out.statusText, headers: h });
+      fin = new Response(out.body, { status: out.status, statusText: out.statusText, headers: h });
     }
-    return out;
+    // Последняя удачная копия публичной страницы — на случай отказа базы (src/copy.ts).
+    if (key && req.method === 'GET' && fin.status === 200 && env.COPIES) ctx.waitUntil(keepCopy(env, key, fin.clone(), nowSec()));
+    return fin;
   } catch (e) {
     // Только тип и сообщение ошибки: тексты карточек, коды и жетоны в логи не попадают.
     console.error(e instanceof Error ? `${e.name}: ${e.message}` : 'error');
+    // База не отвечает: гостю — копия страницы или 503 с Retry-After; ошибка кода — по-прежнему 500.
+    if (isDbError(e)) return fallback(env, key, e, nowSec());
     return md('# Ошибка сайта\n\nПовторите позже.\n', { status: 500, noStore: true });
   }
 }
@@ -310,8 +319,11 @@ export default {
   fetch: serve,
   // Раз в минуту: остаток очереди IndexNow, который не ушёл сразу (пинг не чаще раза в минуту).
   // Раз в сутки — якорь журнала в OpenTimestamps, раз в час — проверка ждущих якорей. Сбой — повтор в следующую минуту.
-  async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext) {
+  async scheduled(c: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(flushIndexNow(env, nowSec()));
+    // Раз в час (в :07) — сигнал о лимите чтений D1: счёт у аналитики Cloudflare, состояние в KV, база не нужна.
+    if (new Date(c.scheduledTime).getUTCMinutes() === 7)
+      ctx.waitUntil(checkReads(env, nowSec()).catch((e) => console.error(e instanceof Error ? `alarm: ${e.name}: ${e.message}` : 'alarm: error')));
     ctx.waitUntil(
       (async () => {
         try {

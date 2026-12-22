@@ -1,4 +1,5 @@
 import { checkKeeper, keeperFromCookie, lockInfo, COOKIE } from './keeper';
+import { alarmLine } from './alarm';
 import { declineDraft, DRAFT_TTL, draftView, publishDraft, tooMany, waitingDrafts } from './post';
 import { formatErrors } from './card';
 import { hit } from './rate';
@@ -166,6 +167,8 @@ async function header(env: Env, sign: string, csrf: string, path = '', now = now
   b += '</header><nav class="tools" aria-label="Разделы">';
   for (const [, items] of SECTIONS) for (const [href, name] of items) if (TOOL[href]) b += `<a href="${href}" title="${esc(name)}"${on(href) ? ' class="on"' : ''}>${TOOL[href]}</a>`;
   b += '</nav><aside class="dock">';
+  const alarm = await alarmLine(env, now);
+  if (alarm) b += `<h2>Тревога</h2><div class="box"><strong style="color:#e33">${esc(alarm)}</strong></div>`;
   const q = (await waitingDrafts(env, now)).length;
   const st = (await env.DB.batch([
     env.DB.prepare(`SELECT count(*) AS n FROM nodes WHERE state = 'черновик'`),

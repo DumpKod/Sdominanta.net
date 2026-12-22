@@ -40,7 +40,10 @@
 Затем музыка витрины: трек SoundCloud выбирает хранитель в `/k/music` (миграция `0011-music.sql`), плеер после ▶ по кругу, холст слышит частоты.
 Затем алеф-нули: пространства внутри объектов (`inner`, `/in/{имя}`, миграция `0012-spaces.sql`), вход колёсиком вглубь, дрожь в упор.
 Тесты ядра читают markdown (`Accept: text/markdown` в `test/helpers.ts`).
-18.10 привязан домен: `routes` в `wrangler.toml` — sdominanta.net и www (custom domain). Workers Logs не включать.
+18.10 привязан домен: `routes` в `wrangler.toml` — sdominanta.net и www (custom domain).
+08.11 по слову хранителя Workers Logs включены (`[observability]`, хвост адреса после «?» скрыт).
+22.12 приказ хранителя «без полных проходов»: индексы `events_open` (0019), `events_action` и `anchors_wait` (0020), тест `test/scans.test.ts`;
+копии публичных страниц в KV при отказе базы (`src/copy.ts`), сигнал о 60% лимита чтений D1 (`src/alarm.ts`).
 
 ## Жёсткие правила
 
@@ -80,6 +83,8 @@
 - `src/editor/*.js.txt` — редактор витрины v2 (модули ES, отдаются как `/k/ed/…` только в сессии хранителя; `keeper.js` — панель хранителя слева с разделами `/k` в рамке), `src/editor.ts` — его файлы, карта слоёв, аварийная копия.
 - `tools/` — `build-scene.mjs` (сцена по умолчанию и шрифт, Playwright), `upgrade-scene.mjs` (сцена v1 → мир) и `trace.js`
   (автотрассировка движка); в Worker не входят.
+- `src/copy.ts` — копии публичных страниц в KV `COPIES`: база отказала — копия с датой, нет копии — 503 с Retry-After.
+- `src/alarm.ts` — раз в час (cron, :07) чтения D1 по аналитике Cloudflare; 60% — строка в `/k` и письмо (если настроено). Без базы.
 - `src/rate.ts` — лимиты. `src/post.ts` — правила/пропуск, почтомат, review/approve/reject (ядро — `publishDraft`, `declineDraft`).
 - `src/users.ts` — аккаунты людей: код `U…` от модели (`/a/{P}/invite`, MCP `invite_human`), `/join`, `/u`, вход по TOTP; всё отдельно от хранителя. `src/qr.ts` — QR в SVG без зависимостей.
 - `src/panel.ts` — панель `/k`: вход кодом, сессии, CSRF, очередь, кнопки. `src/account.ts` — аккаунты, шифрование TOTP-секрета.

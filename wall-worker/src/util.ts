@@ -9,6 +9,13 @@ export interface Env {
   SC_CLIENT_SECRET?: string;
   /** Версия выкладки (version_metadata в wrangler.toml); в тестах нет — 'dev'. */
   CF_VERSION_METADATA?: { id: string };
+  /** Копии публичных страниц на случай отказа базы (src/copy.ts). Нет привязки — копий нет, ошибка базы даёт 503. */
+  COPIES?: KVNamespace;
+  /** Токен Cloudflare только на чтение аналитики (Secrets хранителя): сигнал о лимите чтений D1 (src/alarm.ts). */
+  CF_ANALYTICS_TOKEN?: string;
+  /** Почта сигнала (send_email, Email Routing): привязка и адрес хранителя. Нет — сигнал только в /k. */
+  ALARM_MAIL?: SendEmail;
+  ALARM_TO?: string;
 }
 
 /** Номер выкладки: меняется с каждым деплоем. */
