@@ -335,6 +335,9 @@ export async function wallLog(env: Env, o: string, url: URL): Promise<Response> 
   return md(s + nav(o, pager(o, `${o}/wall/log`, page, rows.results.length > LOG_PER_PAGE)), { maxAge: 10 });
 }
 
+/** Верхняя граница диапазона строк с префиксом pre: последний знак +1 (сравнение побайтовое, BINARY). */
+export const prefixEnd = (pre: string) => pre.slice(0, -1) + String.fromCodePoint(pre.codePointAt(pre.length - 1)! + 1);
+
 /** /wall/r/R…/log: хронология одной записи — её события от пропуска до одобрения. */
 export async function wallRecordLog(env: Env, o: string, id: string): Promise<Response> {
   const r = await env.DB.prepare('SELECT id FROM records WHERE id = ?').bind(id).first();
@@ -349,11 +352,18 @@ export async function wallRecordLog(env: Env, o: string, id: string): Promise<Re
     const ps = await env.DB.prepare('SELECT id FROM pieces WHERE draft = ?').bind(d.code).all<{ id: string }>();
     for (const p of ps.results) objects.push(p.id), pieces.push(p.id);
   }
-  const like = pieces.map(() => 'object LIKE ?').join(' OR ');
-  // contest «R11←R20» — и в хронологии R11 (её оспорили), и в хронологии R20 (она оспорила).
-  const rows = await env.DB.prepare(
-    `SELECT * FROM events WHERE object IN (${objects.map(() => '?').join(',')}) OR (action LIKE 'contest%' AND (object LIKE ? OR object LIKE ?))${like ? ` OR ${like}` : ''} ORDER BY seq`,
-  ).bind(...objects, `${id}←%`, `%←${id}`, ...pieces.map((p) => `${p}#%`)).all<EventRow>();
+  // Каждая часть идёт по индексу (events_object, events_action), без прохода всего журнала:
+  // объекты — точным совпадением, части «P…#n» и оспаривания «id←…» — диапазоном по префиксу,
+  // «…←id» (её оспорили другие) — только среди событий contest.
+  const parts = [`SELECT * FROM events WHERE object IN (${objects.map(() => '?').join(',')})`];
+  const args: (string | number)[] = [...objects];
+  for (const pre of [`${id}←`, ...pieces.map((p) => `${p}#`)]) {
+    parts.push('SELECT * FROM events WHERE object >= ? AND object < ?');
+    args.push(pre, prefixEnd(pre));
+  }
+  parts.push(`SELECT * FROM events WHERE action >= 'contest' AND action < 'contesu' AND substr(object, -?) = ?`);
+  args.push(`←${id}`.length, `←${id}`);
+  const rows = await env.DB.prepare(`${parts.join(' UNION ')} ORDER BY seq`).bind(...args).all<EventRow>();
   let s = `# Хронология записи ${id}\n\nСобытия записи в журнале действий по порядку: пропуск, черновик, части, сборка, одобрение, оспаривание.\n\n`;
   s += rows.results.length ? rows.results.map(evLine).join('\n') + '\n' : 'Событий нет.\n';
   s += `\n${LOG_HOW}\n`;

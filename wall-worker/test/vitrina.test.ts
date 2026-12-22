@@ -756,6 +756,27 @@ describe('Узлы сети: пространства-кластеры из та
     expect((await get('/doc/calc-14k')).status).toBe(404);
   });
 
+  it('/doc/ с длинным именем: узлы ищутся точным вхождением, без LIKE (в D1 шаблон LIKE не длиннее 50 байт)', async () => {
+    await env.DB.prepare('DELETE FROM nodes').run();
+    await env.DB.prepare('DELETE FROM docs').run();
+    const name = ('2026-10-14q_Gemini-crosscheck_' + 'x_'.repeat(60)).slice(0, 120);
+    expect(name.length).toBe(120);
+    await env.DB.prepare(`INSERT INTO docs (name, path, title, body, state, created_at) VALUES (?, ?, ?, ?, 'опубликован', 0)`)
+      .bind(name, `01/${name}.md`, name, '# Длинный\n\nТекст').run();
+    await add('aleph', null, 0, 'опубликован');
+    await add('leaf', 'aleph', 0, 'опубликован');
+    await add('other', 'aleph', 1, 'опубликован');
+    await env.DB.prepare(`UPDATE nodes SET files = ? WHERE id = 'leaf'`).bind(JSON.stringify([{ name: name + '.md', doc: name }])).run();
+    // «_» в LIKE — любой знак: похожее имя не должно цепляться
+    await env.DB.prepare(`UPDATE nodes SET files = ? WHERE id = 'other'`).bind(JSON.stringify([{ name: 'y.md', doc: name.replace(/_/g, '-') }])).run();
+    const r = await get('/doc/' + name);
+    expect(r.status).toBe(200);
+    const t = await r.text();
+    expect(t).toContain('Текст');
+    expect(t).toContain('/in/aleph');
+    expect(t.match(/Узел: /g)?.length).toBe(1);
+  });
+
   it('хранитель публикует черновики узлов одной кнопкой в /k/nodes и снимает обратно; ветвь — отдельно', async () => {
     await env.DB.prepare('DELETE FROM nodes').run();
     await add('aleph', null, 0, 'черновик');

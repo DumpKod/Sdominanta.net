@@ -29,8 +29,9 @@ export async function docPage(req: Request, env: Env, o: string, name: string): 
   if (!d) return null;
   const keeper = d.state !== 'опубликован' && !!(await keeperSession(env, req, nowSec()));
   if (d.state !== 'опубликован' && !keeper) return null;
-  const nodes = (await env.DB.prepare(`SELECT id, sign, title, parent FROM nodes WHERE state = 'опубликован' AND files LIKE ? ORDER BY id`)
-    .bind(`%"doc":"${name}"%`).all<{ id: string; sign: string | null; title: string; parent: string | null }>()).results;
+  // Точное вхождение, не LIKE: в D1 шаблон LIKE не длиннее 50 байт, а «_» в имени — подстановочный знак.
+  const nodes = (await env.DB.prepare(`SELECT id, sign, title, parent FROM nodes WHERE state = 'опубликован' AND instr(files, ?) > 0 ORDER BY id`)
+    .bind(`"doc":"${name}"`).all<{ id: string; sign: string | null; title: string; parent: string | null }>()).results;
   const head = `> Архив сети: \`${d.path}\`${keeper ? ' · черновик — видит только хранитель' : ''}\n\n`;
   const body = d.body.trimEnd() + '\n';
   const links: [string, string][] = nodes.map((n) => [`Узел: ${n.sign ? n.sign + ' ' : ''}${n.title}`, `${o}/in/${n.parent ?? n.id}`]);

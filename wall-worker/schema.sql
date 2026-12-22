@@ -106,10 +106,12 @@ CREATE TABLE events (
 );
 CREATE INDEX events_object ON events (object);
 CREATE INDEX events_open ON events (seq) WHERE link IS NULL; -- seal: без полного прохода (migrations/0019)
+CREATE INDEX events_action ON events (action); -- хронология записи: оспаривания (migrations/0020)
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events WHEN OLD.link IS NOT NULL OR NEW.link IS NULL OR NEW.seq IS NOT OLD.seq OR NEW.ts_ms IS NOT OLD.ts_ms OR NEW.action IS NOT OLD.action OR NEW.actor IS NOT OLD.actor OR NEW.object IS NOT OLD.object BEGIN SELECT RAISE(ABORT, 'events: только дописывать'); END;
 CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events: только дописывать'); END;
 -- Якоря OpenTimestamps: голова цепочки раз в сутки; ots — файл доказательства (base64), state — ждёт | в биткоине.
 CREATE TABLE anchors (day INTEGER PRIMARY KEY, seq INTEGER NOT NULL, link TEXT NOT NULL, line TEXT NOT NULL, ots TEXT, state TEXT NOT NULL, at INTEGER NOT NULL, checked_at INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX anchors_wait ON anchors (state, checked_at); -- cron: ждущие якоря (migrations/0020)
 
 -- Музыка витрины: треки SoundCloud из /k/music (звук не хранится — адрес и подпись); на витрине — meta 'music'.
 CREATE TABLE tracks (
