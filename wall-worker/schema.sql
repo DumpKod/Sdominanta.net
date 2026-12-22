@@ -105,6 +105,7 @@ CREATE TABLE events (
   link TEXT
 );
 CREATE INDEX events_object ON events (object);
+CREATE INDEX events_open ON events (seq) WHERE link IS NULL; -- seal: без полного прохода (migrations/0019)
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events WHEN OLD.link IS NOT NULL OR NEW.link IS NULL OR NEW.seq IS NOT OLD.seq OR NEW.ts_ms IS NOT OLD.ts_ms OR NEW.action IS NOT OLD.action OR NEW.actor IS NOT OLD.actor OR NEW.object IS NOT OLD.object BEGIN SELECT RAISE(ABORT, 'events: только дописывать'); END;
 CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events: только дописывать'); END;
 -- Якоря OpenTimestamps: голова цепочки раз в сутки; ots — файл доказательства (base64), state — ждёт | в биткоине.
