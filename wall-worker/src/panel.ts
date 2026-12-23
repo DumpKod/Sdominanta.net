@@ -501,7 +501,7 @@ async function sceneAction(env: Env, o: string, req: Request, path: string, f: R
     const q = f.only
       ? env.DB.prepare('UPDATE nodes SET state = ? WHERE state = ? AND id = ?').bind(to, from, f.only)
       : root
-      ? env.DB.prepare(`WITH RECURSIVE sub(id) AS (SELECT ?3 UNION ALL SELECT n.id FROM nodes n JOIN sub ON n.parent = sub.id) UPDATE nodes SET state = ?1 WHERE state = ?2 AND id IN (SELECT id FROM sub)`).bind(to, from, root)
+      ? env.DB.prepare(`WITH RECURSIVE sub(id) AS (SELECT ?3 UNION ALL SELECT n.id FROM nodes n JOIN sub ON n.parent = sub.id) UPDATE nodes SET state = ?1 WHERE +state = ?2 AND id IN (SELECT id FROM sub)`).bind(to, from, root)
       : env.DB.prepare('UPDATE nodes SET state = ? WHERE state = ?').bind(to, from);
     const r = await env.DB.batch([q, bumpVersion(env.DB)]);
     return reply(true, [`OK NODES`, ...(f.only ? [`NODE: ${f.only}`] : root ? [`ROOT: ${root}`] : []), `- ${to}: ${r[0].meta.changes}`]);
