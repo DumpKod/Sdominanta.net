@@ -1,7 +1,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import worker from '../src/index';
-import { COPY_EVERY, COPY_TTL, HIDE_KEY, copyKey, toUtcMidnight } from '../src/copy';
+import { COPY_EVERY, COPY_TTL, HIDE_KEY, copyKey, markHidden, toUtcMidnight } from '../src/copy';
 import { Env } from '../src/util';
 import { O, csrfOf, get, login, post } from './helpers';
 
@@ -46,11 +46,12 @@ describe('копии страниц на случай отказа базы', ()
   });
 
   it('копии нет: 503 с Retry-After до полуночи UTC при лимите, 60 с при прочих отказах', async () => {
+    const upper = toUtcMidnight(Math.floor(Date.now() / 1000)); // граница до запроса: за время запроса она только убывает
     const r = await call('/wall/now', { ...E, DB: broken() });
     expect(r.status).toBe(503);
     const ra = Number(r.headers.get('Retry-After'));
     expect(ra).toBeGreaterThan(0);
-    expect(ra).toBeLessThanOrEqual(toUtcMidnight(Math.floor(Date.now() / 1000)));
+    expect(ra).toBeLessThanOrEqual(upper);
     const r2 = await call('/wall/now', { ...E, DB: broken('D1_ERROR: Network connection lost.') });
     expect(r2.status).toBe(503);
     expect(r2.headers.get('Retry-After')).toBe('60');
@@ -110,9 +111,25 @@ describe('копии страниц на случай отказа базы', ()
     expect(r.status).toBe(503);
     expect(await r.text()).not.toContain('Тайна');
     expect((await call('/wall', down)).status).toBe(503); // и прочие копии до скрытия не отдаются
-    // база вернулась: копия /wall переснимается сразу, без оглядки на 12 часов и хеш
+    // копии, снятые в ближайшую минуту после метки, тоже не отдаются
+    expect((await call('/wall')).status).toBe(200);
+    expect((await call('/wall', down)).status).toBe(503);
+    // минута прошла: копия /wall переснимается при заходе, без оглядки на 12 часов и хеш
+    await E.COPIES!.put(HIDE_KEY, String(Date.now() - 1));
     expect((await call('/wall')).status).toBe(200);
     expect((await call('/wall', down)).status).toBe(200);
+  });
+
+  it('гость между меткой и сменой базы: его копия со скрытым текстом не отдаётся', async () => {
+    await env.DB.prepare('DELETE FROM docs').run();
+    await env.DB.prepare(`INSERT INTO docs (name, path, title, body, state, created_at, published_at) VALUES ('race-1', 'b3/race-1.md', 'r', '# Скрываемое', 'опубликован', 0, 0)`).run();
+    await markHidden(E); // метка поставлена, база ещё не сменилась
+    expect(await (await call('/doc/race-1')).text()).toContain('Скрываемое'); // гость успел зайти — копия снята
+    expect(await keys()).toContain('c:md:/doc/race-1');
+    await env.DB.prepare(`UPDATE docs SET state = 'черновик' WHERE name = 'race-1'`).run();
+    const r = await call('/doc/race-1', { ...E, DB: broken() });
+    expect(r.status).toBe(503);
+    expect(await r.text()).not.toContain('Скрываемое');
   });
 
   it('метку скрытия ставят снятие узлов и документов, публикация и откат сцены; KV не ответил — действие не выполняется', async () => {

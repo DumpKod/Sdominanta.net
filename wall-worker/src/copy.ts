@@ -11,6 +11,8 @@ export const COPY_EVERY = 12 * 3600;
 export const COPY_TTL = 30 * 86400;
 /** Метка скрытия: время (мс) последнего снятия узлов или документов и последней смены сцены. Копии не новее — не отдаются. */
 export const HIDE_KEY = 'hide:at';
+/** На сколько вперёд ставится метка скрытия. */
+export const HIDE_AHEAD_MS = 60_000;
 
 /** Личное, служебное и панель: не копируются никогда. С приставкой /m/ и /json/ — так же. */
 const PRIVATE_RE = /^(\/(m|json))?\/(k|u|join|p|a|submit|compose|mcp|review|approve|reject|keeper|music|wall\/test)(\/|$)/;
@@ -55,7 +57,9 @@ async function hiddenAt(env: Env): Promise<number> {
  */
 export async function markHidden(env: Env, nowMs = Date.now()): Promise<void> {
   if (!env.COPIES) return;
-  await env.COPIES.put(HIDE_KEY, String(nowMs));
+  // Метка на минуту вперёд: гость, зашедший между меткой и сменой базы, снимет копию ещё со скрытым текстом —
+  // она тоже окажется не новее метки и отдаваться не будет. Минута покрывает и согласование KV между дата-центрами.
+  await env.COPIES.put(HIDE_KEY, String(nowMs + HIDE_AHEAD_MS));
 }
 
 const sha = async (b: ArrayBuffer) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
