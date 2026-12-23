@@ -62,6 +62,10 @@
 - `npm test` — тесты (vitest + `@cloudflare/vitest-plugin`, всё локально в workerd).
 - `npm run check` — проверка типов.
 - `npx wrangler deploy --dry-run` — сборка без деплоя.
+- Деплой — только из ветки `wall-v1`, после «да» хранителя. Вывод фильтровать до строк `Uploaded`/`Current Version ID` (дифф конфигурации печатает значения vars).
+  После деплоя проверить, что в логах скрыт хвост адреса после «?» (в `wrangler.toml` `redact_query_string = true`):
+  `GET /accounts/{account}/workers/scripts/sdominanta-wall/script-settings` → `observability.redact_query_string` должно быть `true`.
+  Если `false` — сразу `PATCH` того же адреса с `{"observability":{"enabled":true,"head_sampling_rate":1,"redact_query_string":true}}` и сказать хранителю.
 - Зависимости ставятся с `--legacy-peer-deps` (npm 10 падает на дереве peer-зависимостей vitest).
 
 ## Карта кода
