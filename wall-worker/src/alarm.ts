@@ -70,8 +70,11 @@ export async function checkReads(env: Env, now: number, f: typeof fetch = fetch)
   const old = await env.COPIES.get<Alarm>(keyOf(day), 'json');
   const a: Alarm = { day, rows, pct: Math.round((rows / DAILY_ROWS) * 100), at: now, mailed: old?.mailed };
   if (rows >= DAILY_ROWS * ALARM_AT && !a.mailed && env.ALARM_MAIL && env.ALARM_TO) {
-    await env.ALARM_MAIL.send(new EmailMessage(ALARM_FROM, env.ALARM_TO, alarmMail(a, env.ALARM_TO)));
+    // Сначала отметка «письмо ушло», потом письмо: не записалась — не шлём (иначе при отказе KV письмо каждый час).
     a.mailed = true;
+    await env.COPIES.put(keyOf(day), JSON.stringify(a), { expirationTtl: 3 * 86400 });
+    await env.ALARM_MAIL.send(new EmailMessage(ALARM_FROM, env.ALARM_TO, alarmMail(a, env.ALARM_TO)));
+    return a;
   }
   await env.COPIES.put(keyOf(day), JSON.stringify(a), { expirationTtl: 3 * 86400 });
   return a;

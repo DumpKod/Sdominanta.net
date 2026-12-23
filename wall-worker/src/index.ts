@@ -280,7 +280,7 @@ async function serve(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
 }
 
 async function serveInner(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  let key: string | null = null;
+  let key: { key: string; save: boolean } | null = null;
   try {
     const u0 = new URL(req.url);
     // MCP-дверь: свой протокол и свой формат, мимо слоя совместимости. wall_read читает страницы тем же маршрутизатором.
@@ -304,13 +304,13 @@ async function serveInner(req: Request, env: Env, ctx: ExecutionContext): Promis
       fin = new Response(out.body, { status: out.status, statusText: out.statusText, headers: h });
     }
     // Последняя удачная копия публичной страницы — на случай отказа базы (src/copy.ts).
-    if (key && req.method === 'GET' && fin.status === 200 && env.COPIES) ctx.waitUntil(keepCopy(env, key, fin.clone(), nowSec()));
+    if (key?.save && req.method === 'GET' && fin.status === 200 && env.COPIES) ctx.waitUntil(keepCopy(env, key.key, fin.clone(), nowSec()));
     return fin;
   } catch (e) {
     // Только тип и сообщение ошибки: тексты карточек, коды и жетоны в логи не попадают.
     console.error(e instanceof Error ? `${e.name}: ${e.message}` : 'error');
     // База не отвечает: гостю — копия страницы или 503 с Retry-After; ошибка кода — по-прежнему 500.
-    if (isDbError(e)) return fallback(env, key, e, nowSec());
+    if (isDbError(e)) return fallback(env, key?.key ?? null, e, nowSec());
     return md('# Ошибка сайта\n\nПовторите позже.\n', { status: 500, noStore: true });
   }
 }

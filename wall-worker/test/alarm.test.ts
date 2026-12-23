@@ -39,6 +39,15 @@ describe('сигнал о лимите чтений', () => {
     expect(await alarmLine(e, NOW + 86400)).toBeNull(); // новые сутки UTC — с чистого листа
   });
 
+  it('отметка «письмо ушло» пишется до письма: KV не записал — письма нет', async () => {
+    const sent: unknown[] = [];
+    const mail = { send: async (m: unknown) => void sent.push(m) } as unknown as SendEmail;
+    const kv = { get: async () => null, put: async () => { throw new Error('KV put failed: 429'); } } as unknown as KVNamespace;
+    const e: Env = { ...E, COPIES: kv, CF_ANALYTICS_TOKEN: 't', ALARM_MAIL: mail, ALARM_TO: 'k@example.org' };
+    for (let h = 0; h < 3; h++) await expect(checkReads(e, NOW + h * 3600, analytics(DAILY_ROWS * 0.9))).rejects.toThrow('KV put failed');
+    expect(sent).toHaveLength(0);
+  });
+
   it('письмо: тема в UTF-8, простой текст', () => {
     const m = alarmMail({ day: '2026-12-22', rows: 3_100_000, pct: 62, at: NOW }, 'k@example.org');
     expect(m).toMatch(/^From: wall@sdominanta\.net\r\nTo: k@example\.org\r\nSubject: =\?UTF-8\?B\?/);

@@ -1,5 +1,6 @@
 import { checkKeeper, keeperFromCookie, lockInfo, COOKIE } from './keeper';
 import { alarmLine } from './alarm';
+import { markHidden } from './copy';
 import { declineDraft, DRAFT_TTL, draftView, publishDraft, tooMany, waitingDrafts } from './post';
 import { formatErrors } from './card';
 import { hit } from './rate';
@@ -483,6 +484,15 @@ async function sceneAction(env: Env, o: string, req: Request, path: string, f: R
     editor
       ? plain(lines.join('\n') + '\n', { status, noStore: true })
       : page(ok ? 'Витрина' : 'Отказ', top + `<h1>${esc(lines[0])}</h1><pre>${esc(lines.slice(1).join('\n'))}</pre><p><a href="/k/vitrina">К версиям</a></p>`, { status });
+  // Снятие и смена сцены: сначала метка скрытия в KV, чтобы старые копии страниц не всплыли при отказе базы (src/copy.ts).
+  const hides = path === '/vitrina/nodes/hide' || path === '/vitrina/docs/hide' || path === '/vitrina/publish' || path === '/vitrina/rollback';
+  if (hides) {
+    try {
+      await markHidden(env);
+    } catch {
+      return reply(false, ['ERR COPIES', '- хранилище копий не ответило; действие не выполнено, повторите позже'], 503);
+    }
+  }
   if (path === '/vitrina/nodes/publish' || path === '/vitrina/nodes/hide') {
     const [from, to] = path.endsWith('publish') ? ['черновик', 'опубликован'] : ['опубликован', 'черновик'];
     // root — ветвь целиком (узел и всё под ним), без него — всё дерево

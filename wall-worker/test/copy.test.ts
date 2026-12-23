@@ -1,9 +1,9 @@
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import worker from '../src/index';
-import { COPY_EVERY, copyKey, toUtcMidnight } from '../src/copy';
+import { COPY_EVERY, COPY_TTL, HIDE_KEY, copyKey, toUtcMidnight } from '../src/copy';
 import { Env } from '../src/util';
-import { O } from './helpers';
+import { O, csrfOf, get, login, post } from './helpers';
 
 // Сайт живёт без базы: последняя удачная копия публичной страницы — из KV, копии нет — 503 с Retry-After, не 500.
 
@@ -56,18 +56,97 @@ describe('копии страниц на случай отказа базы', ()
     expect(r2.headers.get('Retry-After')).toBe('60');
   });
 
-  it('личное и служебное не копируется: /k, /join, /p/…, /submit, /mcp, cookie, ?sign=', async () => {
+  it('личное и служебное не копируется: /k, /join, /p/…, /submit, /mcp, ?sign=', async () => {
     const req = (p: string, h: Record<string, string> = {}) => new Request(O + p, { headers: h });
     for (const p of ['/k', '/k/nodes', '/u', '/join/ABC', '/p/claude/x/anon', '/a/P-1/new', '/submit', '/compose', '/mcp', '/review', '/wall/test/1', '/m/p/claude', '/json/k'])
       expect(copyKey(req(p), 'md'), p).toBeNull();
-    expect(copyKey(req('/wall', { Cookie: 'k=1' }), 'md')).toBeNull();
     expect(copyKey(req('/wall/rules?sign=x'), 'md')).toBeNull();
-    expect(copyKey(req('/wall/r/R1?page=2'), 'html')).toBe('c:html:/wall/r/R1?page=2');
-    expect(copyKey(req('/doc/x'), 'json')).toBe('c:json:/doc/x');
+    expect(copyKey(req('/doc/x'), 'json')).toEqual({ key: 'c:json:/doc/x', save: true });
     await call('/wall/rules'); // правила выдают пропуск: no-store — не копируются
     await call('/llms.txt');
     await call('/k');
     expect(await keys()).toEqual(['c:md:/llms.txt']);
+  });
+
+  it('page — только целое 1–20: ?page=99999, abc1, 0, 21, 01 не копируются', async () => {
+    const req = (q: string) => new Request(O + '/wall/r/R1?page=' + q);
+    for (const q of ['99999', 'abc1', '0', '21', '01', '1.5', '', '-1']) expect(copyKey(req(q), 'md'), q).toBeNull();
+    expect(copyKey(req('1'), 'html')!.key).toBe('c:html:/wall/r/R1?page=1');
+    expect(copyKey(req('20'), 'html')!.key).toBe('c:html:/wall/r/R1?page=20');
+    await call('/wall/t/where?page=99999');
+    await call('/wall/t/where?page=abc1');
+    expect(await keys()).toEqual([]);
+  });
+
+  it('cookie: копию не снимаем, но при отказе базы публичную копию отдаём и ему', async () => {
+    await call('/wall', E, { Cookie: 'x=1' });
+    expect(await keys()).toEqual([]);
+    expect(copyKey(new Request(O + '/wall', { headers: { Cookie: 'x=1' } }), 'md')).toEqual({ key: 'c:md:/wall', save: false });
+    await call('/wall');
+    const r = await call('/wall', { ...E, DB: broken() }, { Cookie: 'x=1' });
+    expect(r.status).toBe(200);
+    expect(r.headers.get('X-Copy-Date')).toBeTruthy();
+  });
+
+  it('копия живёт 30 дней', async () => {
+    const t = Math.floor(Date.now() / 1000);
+    await call('/wall');
+    const k = (await E.COPIES!.list()).keys.find((x) => x.name === 'c:md:/wall')!;
+    expect(k.expiration).toBeGreaterThanOrEqual(t + COPY_TTL - 5);
+    expect(k.expiration).toBeLessThanOrEqual(t + COPY_TTL + 5);
+  });
+
+  it('скрытие: снятый документ не всплывает из копии при отказе базы; новая копия снимается сразу', async () => {
+    await env.DB.prepare('DELETE FROM docs').run();
+    await env.DB.prepare(`INSERT INTO docs (name, path, title, body, state, created_at, published_at) VALUES ('secret-1', 'b1/secret-1.md', 's', '# Тайна', 'опубликован', 0, 0)`).run();
+    expect(await (await call('/doc/secret-1')).text()).toContain('Тайна');
+    await call('/wall');
+    expect(await keys()).toEqual(['c:md:/doc/secret-1', 'c:md:/wall']);
+    const { cookie } = await login();
+    const csrf = csrfOf(await (await get('/k/docs', { Cookie: cookie })).text());
+    expect(await (await post('/k/vitrina/docs/hide', { csrf, batch: 'b1' }, cookie, { 'X-Editor': '1' })).text()).toContain('- черновик: 1');
+    const down = { ...E, DB: broken() };
+    const r = await call('/doc/secret-1', down);
+    expect(r.status).toBe(503);
+    expect(await r.text()).not.toContain('Тайна');
+    expect((await call('/wall', down)).status).toBe(503); // и прочие копии до скрытия не отдаются
+    // база вернулась: копия /wall переснимается сразу, без оглядки на 12 часов и хеш
+    expect((await call('/wall')).status).toBe(200);
+    expect((await call('/wall', down)).status).toBe(200);
+  });
+
+  it('метку скрытия ставят снятие узлов и документов, публикация и откат сцены; KV не ответил — действие не выполняется', async () => {
+    const { cookie } = await login();
+    const csrf = csrfOf(await (await get('/k/docs', { Cookie: cookie })).text());
+    for (const [path, f] of [
+      ['/k/vitrina/nodes/hide', {}],
+      ['/k/vitrina/docs/hide', { batch: 'zz' }],
+      ['/k/vitrina/publish', { version: '999' }],
+      ['/k/vitrina/rollback', { space: 'main' }],
+    ] as [string, Record<string, string>][]) {
+      await E.COPIES!.delete(HIDE_KEY);
+      await post(path, { csrf, ...f }, cookie, { 'X-Editor': '1' });
+      expect(Number(await E.COPIES!.get(HIDE_KEY)), path).toBeGreaterThan(0);
+    }
+    for (const [path, f] of [['/k/vitrina/music', {}], ['/k/vitrina/docs/publish', { batch: 'zz' }]] as [string, Record<string, string>][]) {
+      await E.COPIES!.delete(HIDE_KEY);
+      await post(path, { csrf, ...f }, cookie, { 'X-Editor': '1' });
+      expect(await E.COPIES!.get(HIDE_KEY), path).toBeNull();
+    }
+    // хранилище копий отказало: снятие не выполняется, документ остаётся опубликованным
+    await env.DB.prepare('DELETE FROM docs').run();
+    await env.DB.prepare(`INSERT INTO docs (name, path, title, body, state, created_at, published_at) VALUES ('d-2', 'b2/d-2.md', 'd', '# D', 'опубликован', 0, 0)`).run();
+    const kvDown = { ...E, COPIES: { ...E.COPIES!, put: async () => { throw new Error('KV put failed: 429'); } } as unknown as KVNamespace };
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(
+      new Request(O + '/k/vitrina/docs/hide', { method: 'POST', body: new URLSearchParams({ csrf, batch: 'b2' }), headers: { Cookie: cookie, Origin: O, 'X-Editor': '1', 'CF-Connecting-IP': '10.9.9.9' } }),
+      kvDown,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain('ERR COPIES');
+    expect((await env.DB.prepare(`SELECT state FROM docs WHERE name = 'd-2'`).first<{ state: string }>())!.state).toBe('опубликован');
   });
 
   it('копия перезаписывается не чаще раза в 12 часов и только если страница изменилась', async () => {

@@ -7,25 +7,55 @@ import { Env } from './util';
 
 /** Не чаще раза в 12 часов на адрес и формат. */
 export const COPY_EVERY = 12 * 3600;
+/** Копия живёт 30 дней: старше — пропадает сама. */
+export const COPY_TTL = 30 * 86400;
+/** Метка скрытия: время (мс) последнего снятия узлов или документов и последней смены сцены. Копии не новее — не отдаются. */
+export const HIDE_KEY = 'hide:at';
 
 /** Личное, служебное и панель: не копируются никогда. С приставкой /m/ и /json/ — так же. */
 const PRIVATE_RE = /^(\/(m|json))?\/(k|u|join|p|a|submit|compose|mcp|review|approve|reject|keeper|music|wall\/test)(\/|$)/;
 
 interface CopyMeta {
   t: number; // когда снята, секунды UTC
+  m?: number; // то же в миллисекундах: сравнение с меткой скрытия
   h: string; // sha256 тела
   ct: string; // Content-Type
 }
 
-/** Ключ копии: формат и путь; из параметров — только page. null — этот запрос не копируется. */
-export function copyKey(req: Request, fmt: string): string | null {
+/** Номер страницы в копии: только 1–20; дальше — не копия (робот не съест дневной лимит записей KV). */
+const PAGE_RE = /^(?:[1-9]|1\d|20)$/;
+
+/**
+ * Ключ копии: формат и путь; из параметров — только page 1–20. null — этот запрос не копируется и копию не получает.
+ * С cookie копию не снимаем (страница может быть личной), но при отказе базы публичную копию отдаём и ему.
+ */
+export function copyKey(req: Request, fmt: string): { key: string; save: boolean } | null {
   if (req.method !== 'GET' && req.method !== 'HEAD') return null;
-  if (req.headers.has('Cookie')) return null; // сессия хранителя или человека — страница может быть личной
   const u = new URL(req.url);
   if (PRIVATE_RE.test(u.pathname)) return null;
   for (const k of u.searchParams.keys()) if (k !== 'page') return null; // ?sign=… выдаёт пропуск — не копия
   const page = u.searchParams.get('page');
-  return `c:${fmt}:${u.pathname}${page ? `?page=${page}` : ''}`;
+  if (page !== null && !PAGE_RE.test(page)) return null;
+  return { key: `c:${fmt}:${u.pathname}${page ? `?page=${page}` : ''}`, save: !req.headers.has('Cookie') };
+}
+
+/** Когда снята копия, мс (старые копии без m — по секундам). */
+const takenMs = (m: CopyMeta) => m.m ?? m.t * 1000;
+
+/** Время последнего скрытия (мс); 0 — не было или KV не ответил на чтение. */
+async function hiddenAt(env: Env): Promise<number> {
+  const v = await env.COPIES!.get(HIDE_KEY);
+  return v ? Number(v) || 0 : 0;
+}
+
+/**
+ * Отметить скрытие до самого действия: снятие узлов или документов, смена или откат сцены.
+ * Копии, снятые не позже метки, больше не отдаются, а при следующем заходе переснимаются.
+ * Ошибка KV — исключение: действие хранителя не выполняется, чтобы скрытое не всплыло из копии.
+ */
+export async function markHidden(env: Env, nowMs = Date.now()): Promise<void> {
+  if (!env.COPIES) return;
+  await env.COPIES.put(HIDE_KEY, String(nowMs));
 }
 
 const sha = async (b: ArrayBuffer) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -39,9 +69,10 @@ export async function keepCopy(env: Env, key: string, res: Response, now: number
     const old = await env.COPIES.getWithMetadata<CopyMeta>(key, 'stream');
     await old.value?.cancel();
     const h = await sha(body);
-    if (old.metadata && (old.metadata.h === h || now - old.metadata.t < COPY_EVERY)) return;
-    const meta: CopyMeta = { t: now, h, ct: res.headers.get('Content-Type') ?? 'text/plain; charset=utf-8' };
-    await env.COPIES.put(key, body, { metadata: meta });
+    const fresh = old.metadata && takenMs(old.metadata) > (await hiddenAt(env)); // снята после последнего скрытия
+    if (fresh && (old.metadata!.h === h || now - old.metadata!.t < COPY_EVERY)) return;
+    const meta: CopyMeta = { t: now, m: Date.now(), h, ct: res.headers.get('Content-Type') ?? 'text/plain; charset=utf-8' };
+    await env.COPIES.put(key, body, { metadata: meta, expirationTtl: COPY_TTL });
   } catch (e) {
     console.error(e instanceof Error ? `copy: ${e.name}: ${e.message}` : 'copy: error');
   }
@@ -62,7 +93,8 @@ export async function fallback(env: Env, key: string | null, e: unknown, now: nu
   if (key && env.COPIES) {
     try {
       const c = await env.COPIES.getWithMetadata<CopyMeta>(key, 'text');
-      if (c.value !== null && c.metadata) {
+      // копия старше последнего скрытия могла показать снятое — не отдаём её
+      if (c.value !== null && c.metadata && takenMs(c.metadata) > (await hiddenAt(env))) {
         const note = `Копия от ${stamp(c.metadata.t)}: база стены временно недоступна, новые записи появятся позже.`;
         const ct = c.metadata.ct;
         let body = c.value;
