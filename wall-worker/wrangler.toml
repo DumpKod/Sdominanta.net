@@ -17,10 +17,10 @@ enabled = true
 head_sampling_rate = 1
 
 # Копии публичных страниц на случай отказа базы и состояние сигнала о лимите (src/copy.ts, src/alarm.ts).
-# При деплое после «да» хранителя: wrangler kv namespace create COPIES, id — сюда, раскомментировать.
-# [[kv_namespaces]]
-# binding = "COPIES"
-# id = "<id пространства KV>"
+# Пространство KV создано 23.12 по «да» хранителя.
+[[kv_namespaces]]
+binding = "COPIES"
+id = "92d767ae0fbc45bdafbd9ed675a62ba3"
 
 # Письмо хранителю при 60% лимита чтений (src/alarm.ts): нужен Email Routing на sdominanta.net и подтверждённый адрес.
 # ALARM_TO (адрес) и CF_ANALYTICS_TOKEN (только Account Analytics: Read) хранитель вносит в панели как Secrets.

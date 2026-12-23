@@ -30,8 +30,6 @@ export default defineConfig({
           // Пинг IndexNow в тестах не отправляется; тесты пинга передают свой адрес и подменяют fetch.
           INDEXNOW_URL: 'off',
         },
-        // Копии страниц на случай отказа базы (src/copy.ts); в wrangler.toml привязка появится с id пространства KV.
-        kvNamespaces: ['COPIES'],
       },
     }),
   ],
